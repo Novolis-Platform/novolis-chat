@@ -10,12 +10,12 @@
     <PackageVersion Include="Microsoft.Extensions.Hosting" Version="11.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Options" Version="11.0.0" />
     <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="11.0.100" />
-    <PackageVersion Include="Novolis.Game.Identity.Abstractions" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Game.Identity.AspNetCore" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Messaging.SecureText" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Security.SecureText" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Testing.TestBases" Version="2026.1.*" />
-    <PackageVersion Include="Novolis.Testing.TUnit" Version="2026.1.*" />
+    <PackageVersion Include="Novolis.Game.Identity.Abstractions" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Game.Identity.AspNetCore" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Messaging.SecureText" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Security.SecureText" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Testing.TestBases" Version="2027.0.*" />
+    <PackageVersion Include="Novolis.Testing.TUnit" Version="2027.0.*" />
     <PackageVersion Include="TUnit" Version="1.75.0" />
   </ItemGroup>
 </Project>
