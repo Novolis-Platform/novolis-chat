@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project>
-  <PropertyGroup Label="Novolis platform version">
+  <!-- Generated from build/version.json via scripts/sync-version-props.cs -->
+  <PropertyGroup Label="Novolis platform version (YEAR.MAJOR.MINOR; BUILD from CI)">
     <NovolisYear>2026</NovolisYear>
     <NovolisMajor>1</NovolisMajor>
     <NovolisMinor>2</NovolisMinor>
