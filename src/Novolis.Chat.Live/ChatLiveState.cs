@@ -79,28 +79,43 @@ public sealed class ChatLiveState
         var key = Normalize(conversation);
         var normalizedNick = NormalizeNick(nick);
         lock (_gate)
+            return UpdateTypingLocked(key, normalizedNick, isTyping, ttl);
+    }
+
+    IReadOnlyList<ChatTyping> UpdateTypingLocked(
+        string key,
+        string normalizedNick,
+        bool isTyping,
+        TimeSpan? ttl)
+    {
+        var entries = GetOrCreate(_typing, key);
+        PurgeTyping(entries);
+        ApplyTypingChange(entries, key, normalizedNick, isTyping, ttl);
+        if (entries.Count == 0)
+            _typing.Remove(key);
+
+        return entries.Values
+            .OrderBy(value => value.Nick, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    void ApplyTypingChange(
+        Dictionary<string, ChatTyping> entries,
+        string key,
+        string normalizedNick,
+        bool isTyping,
+        TimeSpan? ttl)
+    {
+        if (!isTyping)
         {
-            var entries = GetOrCreate(_typing, key);
-            PurgeTyping(entries);
-            if (isTyping)
-            {
-                var effectiveTtl = ttl ?? DefaultTypingTtl;
-                if (effectiveTtl <= TimeSpan.Zero)
-                    throw new ArgumentOutOfRangeException(nameof(ttl), "Typing TTL must be positive.");
-                entries[normalizedNick] = new ChatTyping(key, normalizedNick, UtcNow + effectiveTtl);
-            }
-            else
-            {
-                entries.Remove(normalizedNick);
-            }
-
-            if (entries.Count == 0)
-                _typing.Remove(key);
-
-            return entries.Values
-                .OrderBy(value => value.Nick, StringComparer.OrdinalIgnoreCase)
-                .ToArray();
+            entries.Remove(normalizedNick);
+            return;
         }
+
+        var effectiveTtl = ttl ?? DefaultTypingTtl;
+        if (effectiveTtl <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(ttl), "Typing TTL must be positive.");
+        entries[normalizedNick] = new ChatTyping(key, normalizedNick, UtcNow + effectiveTtl);
     }
 
     public IReadOnlyList<ChatTyping> GetTyping(string conversation)

@@ -277,61 +277,18 @@ public sealed class ChatHub : Hub
         byte[] envelope,
         ChatFrameAnnotations? annotations)
     {
-        channel = NormalizeChannel(channel);
-        EnsureKnownChannel(channel);
-        EnsureJoined(channel);
-        if (string.IsNullOrWhiteSpace(toNick))
-            throw new HubException("A recipient is required.");
-        if (envelope is null
-            || envelope.Length > SecureTextEnvelopeCodec.GetMaximumSerializedBytes())
-        {
-            throw new HubException("The protected envelope length is invalid.");
-        }
-
-        var protectedEnvelope = DeserializeEnvelope(envelope, "The protected envelope is invalid.");
-        var fromNick = ResolveNick();
-        if (!_directory.IsRegisteredDevice(
-                channel,
-                fromNick,
-                protectedEnvelope.Header.SenderDeviceId.Value))
-        {
-            throw new HubException("The protected envelope sender device is not registered for this connection.");
-        }
-
-        var targetBundle = _directory.TryGetDeviceBundle(channel, toNick);
-        if (targetBundle is null
-            || targetBundle.DeviceId != protectedEnvelope.Header.RecipientDeviceId.Value)
-        {
-            throw new HubException("The protected envelope recipient does not match the selected peer.");
-        }
-
-        var targetConnection = _directory.FindConnectionForDevice(channel, targetBundle.DeviceId);
-        if (targetConnection is null)
-            throw new HubException("The selected peer is not connected.");
-
-        var frame = ChatFrame.Create(
+        ChatHubChannelRules.EnsureJoined(_directory, Context.ConnectionId, channel);
+        await ChatHubSecureTextDirect.SendAsync(
+            Clients,
+            _directory,
+            _store,
+            _logger,
             channel,
-            protectedEnvelope.Header.MessageId,
-            fromNick,
-            toNick.Trim(),
-            protectedEnvelope.Header.SentAtUtc,
-            annotations?.Thread,
-            annotations?.Parent,
-            annotations?.Reaction);
-        var relay = new SecureTextRelayEnvelopeDto(frame, envelope);
-        try
-        {
-            await _store.AppendAsync(relay).ConfigureAwait(false);
-        }
-        catch (Exception exception)
-        {
-            _logger.LogError(
-                exception,
-                "Could not append protected direct message {MessageId} to chat history.",
-                frame.MessageId);
-            throw new HubException("The protected message could not be stored.");
-        }
-        await Clients.Client(targetConnection).SendAsync("SecureText", relay).ConfigureAwait(false);
+            toNick,
+            envelope,
+            annotations,
+            ResolveNick(),
+            DeserializeEnvelope).ConfigureAwait(false);
     }
 
     public Task SendSecureTextGroup(
@@ -353,103 +310,18 @@ public sealed class ChatHub : Hub
         IReadOnlyList<SecureTextGroupEnvelopeInputDto> envelopes,
         ChatFrameAnnotations? annotations)
     {
-        channel = NormalizeChannel(channel);
-        EnsureJoined(channel);
-
-        var group = _directory.TryGetSecureTextGroup(channel, groupId);
-        if (group is null || group.ApprovedDeviceIds.Count != group.Members.Count)
-            throw new HubException("Every group device must explicitly approve this membership before messaging.");
-
-        var fromNick = ResolveNick();
-        var senderBundle = _directory.TryGetDeviceBundle(channel, fromNick);
-        if (senderBundle is null
-            || !_directory.IsSecureTextGroupMember(
-                channel,
-                groupId,
-                fromNick,
-                senderBundle.DeviceId))
-        {
-            throw new HubException("The sender device is not an active protected group member.");
-        }
-
-        var expectedRecipients = group.Members
-            .Where(member => member.DeviceId != senderBundle.DeviceId)
-            .OrderBy(member => member.DeviceId)
-            .ToArray();
-        if (envelopes is null
-            || envelopes.Count != expectedRecipients.Length
-            || envelopes.Select(envelope => envelope.RecipientDeviceId).Distinct().Count() != envelopes.Count)
-        {
-            throw new HubException("A separate protected envelope is required for every group recipient.");
-        }
-
-        var sent = new List<(SecureTextGroupRelayEnvelopeDto Relay, string ConnectionId)>();
-        foreach (var expected in expectedRecipients)
-        {
-            var input = envelopes.SingleOrDefault(
-                envelope => envelope.RecipientDeviceId == expected.DeviceId);
-            if (input is null
-                || input.Envelope is null
-                || input.Envelope.Length > SecureTextEnvelopeCodec.GetMaximumSerializedBytes())
-            {
-                throw new HubException("A protected group envelope is invalid.");
-            }
-
-            var protectedEnvelope = DeserializeEnvelope(
-                input.Envelope,
-                "A protected group envelope is invalid.");
-            var expectedConversation = SecureTextConversationId.DeriveForGroupMember(
-                SecureTextGroupId.FromGuid(groupId),
-                SecureTextDeviceId.FromGuid(senderBundle.DeviceId),
-                SecureTextDeviceId.FromGuid(expected.DeviceId));
-            if (protectedEnvelope.Header.SenderDeviceId.Value != senderBundle.DeviceId
-                || protectedEnvelope.Header.RecipientDeviceId.Value != expected.DeviceId
-                || protectedEnvelope.Header.ConversationId != expectedConversation)
-            {
-                throw new HubException("A protected group envelope does not match the approved membership.");
-            }
-
-            var targetConnection = _directory.FindConnectionForDevice(channel, expected.DeviceId);
-            if (targetConnection is null)
-                throw new HubException("Every protected group member must be connected.");
-
-            var frame = ChatFrame.Create(
-                channel,
-                protectedEnvelope.Header.MessageId,
-                fromNick,
-                expected.Nick,
-                protectedEnvelope.Header.SentAtUtc,
-                annotations?.Thread,
-                annotations?.Parent,
-                annotations?.Reaction);
-            sent.Add((
-                new SecureTextGroupRelayEnvelopeDto(
-                    frame,
-                    groupId,
-                    group.Name,
-                    input.Envelope),
-                targetConnection));
-        }
-
-        try
-        {
-            foreach (var entry in sent)
-                await _store.AppendGroupAsync(entry.Relay).ConfigureAwait(false);
-        }
-        catch (Exception exception)
-        {
-            _logger.LogError(
-                exception,
-                "Could not append protected group {GroupId} messages to chat history.",
-                groupId);
-            throw new HubException("The protected group message could not be stored.");
-        }
-        foreach (var entry in sent)
-        {
-            await Clients.Client(entry.ConnectionId)
-                .SendAsync("SecureTextGroup", entry.Relay)
-                .ConfigureAwait(false);
-        }
+        ChatHubChannelRules.EnsureJoined(_directory, Context.ConnectionId, channel);
+        await ChatHubSecureTextGroup.SendAsync(
+            Clients,
+            _directory,
+            _store,
+            _logger,
+            channel,
+            groupId,
+            envelopes,
+            annotations,
+            ResolveNick(),
+            DeserializeEnvelope).ConfigureAwait(false);
     }
 
     public async Task Typing(
@@ -485,54 +357,19 @@ public sealed class ChatHub : Hub
     {
         channel = NormalizeChannel(channel);
         EnsureJoined(channel);
-
-        kind = (kind ?? string.Empty).Trim().ToLowerInvariant();
-        if (kind.Length == 0)
-            throw new HubException("Signal kind required.");
-
+        kind = ChatHubSignalRelay.NormalizeKind(kind);
         payload ??= string.Empty;
         toNick = string.IsNullOrWhiteSpace(toNick) ? null : toNick.Trim();
-        var fromNick = ResolveNick();
-        var conversationKey = NormalizeConversation(conversation, channel);
-
-        switch (kind)
-        {
-            case "video-join":
-                if (!_directory.TryJoinVideo(channel, Context.ConnectionId, conversationKey))
-                {
-                    throw new HubException(
-                        $"Video mesh full (max {_directory.VideoParticipantLimit}).");
-                }
-                break;
-            case "video-part":
-                _directory.TryPartVideo(channel, Context.ConnectionId, conversationKey);
-                break;
-            case "offer":
-            case "answer":
-            case "ice":
-                break;
-            default:
-                throw new HubException($"Unknown signal kind '{kind}'.");
-        }
-
-        var envelope = new ChatSignalEnvelope(
+        await ChatHubSignalRelay.RelayAsync(
+            Clients,
+            _directory,
+            Context.ConnectionId,
             channel,
-            fromNick,
             kind,
             payload,
             toNick,
-            conversationKey);
-        if (toNick is not null)
-        {
-            var targetConnection = _directory.FindConnectionForNick(channel, toNick);
-            if (targetConnection is null)
-                throw new HubException($"Unknown nick '{toNick}'.");
-            await Clients.Client(targetConnection).SendAsync("Signal", envelope).ConfigureAwait(false);
-        }
-        else
-        {
-            await Clients.OthersInGroup(channel).SendAsync("Signal", envelope).ConfigureAwait(false);
-        }
+            NormalizeConversation(conversation, channel),
+            ResolveNick()).ConfigureAwait(false);
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)
